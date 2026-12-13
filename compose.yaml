@@ -1,0 +1,20 @@
+services:
+  keydesk:
+    build: .
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-}
+      LOCAL_CONTAINER: "1"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - keydesk-data:/srv/keydesk/data
+volumes:
+  keydesk-data:
