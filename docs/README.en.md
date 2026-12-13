@@ -33,7 +33,7 @@ Download and unpack the source. The server uses Node.js 24 and SQLite and has no
 3. Copy the application ID and public verification key from **接入指南**. Use the [Node.js](../clients/keydesk.mjs) or [Python](../clients/keydesk.py) example to activate the license, send a heartbeat and log out. For Python, install the [requirements](../clients/requirements.txt) first.
 
 > [!IMPORTANT]
-> Version 0.3.0 requires the v2 signing protocol. Upgrade existing clients before switching the server. Back up the SQLite database and matching keys together. Keep private keys out of source control.
+> Version 0.3.0 and later require the v2 signing protocol. Upgrade existing clients before switching the server. Back up the SQLite database and matching keys together. Keep private keys out of source control.
 
 ## Documentation
 
