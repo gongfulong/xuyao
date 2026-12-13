@@ -17,6 +17,8 @@
   <a href="./CONTRIBUTING.md">参与开发</a>
 </p>
 
+<p align="center">QQ 交流群：<strong>159656707</strong></p>
+
 ## 界面预览
 
 | 授权概览 | 许可证管理 |
