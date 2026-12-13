@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict'
+import {createDesk} from '../server.mjs'
+
+let now=Date.now()
+const {server,setupKey}=createDesk(':memory:',()=>now)
+await new Promise(done=>server.listen(0,'127.0.0.1',done))
+function session(){
+  let cookie=''
+  return async(op,b={})=>{
+    const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/admin/'+op,{
+      method:'POST',headers:{'content-type':'application/json',cookie},body:JSON.stringify(b)})
+    if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0]
+    const result=await r.json()
+    assert.notEqual(result.code,'SERVER')
+    return result
+  }
+}
+const check=r=>{assert.ok(r.ok,JSON.stringify(r));return r}
+const names=async user=>check(await user('state')).admins.map(u=>u.name)
+const root=session(),parent=session(),peer=session(),child=session()
+try{
+  const password='test-admin-password'
+  check(await root('setup',{name:'root',password,setupKey}))
+  const {app}=check(await root('createApp',{name:'one'}))
+  const other=check(await root('createApp',{name:'two'})).app
+  const {plan}=check(await root('plan',{app,name:'permitted',days:1,devices:1,price:1}))
+  const denied=check(await root('plan',{app,name:'private',days:1,devices:1,price:2})).plan
+  const add={action:'add',password,allowed:[app]}
+  const create=extra=>parent('account',{...add,current:undefined,name:'child',...extra})
+  const access=(canAddAdmin,canBanAdmin)=>root('access',{id:2,allowed:[app],canAddAdmin,canBanAdmin})
+  const ban=(user,id,disabled=1)=>user('suspend',{id,disabled})
+  assert.deepEqual(await names(root),[])
+  assert.equal((await root('account',{action:'password',name:'root',password})).ok,false)
+  check(await root('account',{...add,name:'parent',selection:[{id:plan,rate:0}],rate:8000,initial:5000000,rights:['extend','ban']}))
+  check(await root('account',{...add,name:'peer',canBanAdmin:1}))
+  check(await parent('login',{name:'parent',password}))
+  check(await peer('login',{name:'peer',password}))
+  assert.deepEqual(await names(parent),[])
+  assert.equal((await create()).code,'ADMIN_FORBIDDEN')
+  check(await access(1,0))
+  now+=61000
+  for(const allowed of ['all',[other],[],[app,other]])assert.equal((await create({allowed})).code,'APP_FORBIDDEN')
+  for(const extra of [{canBanAdmin:1},{canBlacklist:1},{rights:['delete']}]){
+    assert.equal((await create(extra)).code,'ADMIN_FORBIDDEN')
+  }
+  assert.equal((await create({selection:'all'})).code,'PLAN_FORBIDDEN')
+  assert.equal((await create({selection:[{id:denied,rate:0}]})).code,'PLAN_FORBIDDEN')
+  now+=61000
+  assert.equal((await create({rate:7999})).code,'RATE_FORBIDDEN')
+  assert.equal((await create({selection:[{id:plan,rate:7999}]})).code,'RATE_FORBIDDEN')
+  assert.equal((await create({rate:7000,selection:[{id:plan,rate:0}]})).code,'RATE_FORBIDDEN')
+  assert.equal((await create({initial:5000001})).code,'INSUFFICIENT_BALANCE')
+  assert.equal((await create({initial:-1})).ok,false)
+  assert.deepEqual(await names(parent),[])
+  assert.equal((await parent('state')).wallet.balance,5000000)
+  assert.equal((await parent('account',{action:'password',name:'parent',password})).ok,false)
+  check(await create({parentId:3,rights:['extend'],canAddAdmin:1,initial:5000000,rate:9900,selection:[{id:plan,rate:9000}]}))
+  const after=check(await parent('state'))
+  assert.equal(after.wallet.balance,0)
+  assert.equal(after.wallet.spent,0)
+  assert.equal(after.ledger[0].delta,-5000000)
+  assert.equal((await create({name:'overdraft',initial:1})).code,'INSUFFICIENT_BALANCE')
+  assert.deepEqual(await names(root),['parent','peer','child'])
+  assert.deepEqual(await names(parent),['child'])
+  assert.deepEqual(await names(peer),[])
+  assert.equal((await ban(parent,4)).code,'ADMIN_FORBIDDEN')
+  assert.equal((await ban(peer,4)).code,'ADMIN_FORBIDDEN')
+  const login=()=>child('login',{name:'child',password})
+  check(await login())
+  const result=check(await child('state'))
+  assert.equal(result.wallet.balance,5000000)
+  assert.equal(result.ledger[0].delta,5000000)
+  assert.deepEqual(result.wallet.rights,['extend'])
+  assert.equal(result.wallet.canAddAdmin,1)
+  assert.equal(result.wallet.canBanAdmin+result.wallet.canBlacklist,0)
+  assert.deepEqual(result.plans.map(p=>p.cost),[900000])
+  assert.deepEqual(result.catalog.map(p=>p.id),[plan])
+  assert.deepEqual(result.admins,[])
+  now+=61000
+  assert.equal((await child('account',{...add,name:'junior',rights:['ban']})).code,'ADMIN_FORBIDDEN')
+  check(await child('account',{...add,current:undefined,name:'junior',rights:['extend'],rate:10000,selection:[{id:plan,rate:0}]}))
+  assert.deepEqual(await names(child),['junior'])
+  assert.deepEqual(await names(parent),['child'])
+  const edit=fields=>parent('access',{id:4,...fields})
+  const childWallet=async()=>check(await child('state')).wallet
+  for(const id of [2,3,5])assert.equal((await edit({id,rights:[]})).code,'ADMIN_FORBIDDEN')
+  for(const fields of [{rights:['freeze']},{canBanAdmin:1},{canBlacklist:1},{rate:1},{allowed:[other]},{initial:1},{selection:'all'}])
+    assert.equal((await edit(fields)).code,'ADMIN_FORBIDDEN')
+  check(await edit({rights:['ban'],canAddAdmin:0}))
+  assert.deepEqual((await childWallet()).rights,['ban'])
+  assert.equal((await childWallet()).canAddAdmin,0)
+  assert.deepEqual(await names(child),[])
+  assert.equal((await childWallet()).balance,5000000)
+  assert.equal(check(await child('state')).plans[0].rate,9000)
+  check(await root('access',{id:4,allowed:[app],canBlacklist:1,canBanAdmin:1,rights:['freeze','ban']}))
+  check(await edit({rights:['extend'],canAddAdmin:1,canBlacklist:0,canBanAdmin:0}))
+  const updated=await childWallet()
+  assert.deepEqual(updated.rights,['freeze','extend'])
+  assert.equal(updated.canBlacklist+updated.canBanAdmin+updated.canAddAdmin,3)
+  assert.deepEqual(await names(child),['junior'])
+  check(await access(0,1))
+  assert.deepEqual(await names(parent),['child'])
+  assert.equal('rights' in check(await parent('state')).admins[0],false)
+  assert.equal((await edit({rights:[]})).ok,false)
+  assert.equal((await create({name:'extra'})).code,'ADMIN_FORBIDDEN')
+  for(const id of [1,2,3])assert.equal((await ban(parent,id)).ok,false)
+  check(await ban(parent,4))
+  assert.equal((await child('state')).code,'LOGIN')
+  assert.equal((await login()).ok,false)
+  check(await ban(parent,4,0))
+  check(await login())
+  check(await ban(root,4))
+  assert.equal((await ban(parent,4)).ok,false)
+  assert.equal((await ban(parent,4,0)).ok,false)
+  check(await ban(root,4,0))
+  check(await ban(parent,4))
+  check(await access(0,0))
+  assert.deepEqual(await names(parent),[])
+  assert.equal((await edit({canAddAdmin:0})).ok,false)
+  assert.equal((await ban(parent,4,0)).code,'ADMIN_FORBIDDEN')
+  check(await root('removeAdmin',{id:2}))
+  const junior=check(await root('state')).admins.find(u=>u.name==='child')
+  assert.equal(junior.parentId,1)
+  assert.equal(junior.disabled,1)
+  check(await ban(root,4,0))
+  check(await login())
+  console.log('Administrator hierarchy, permissions, session revocation and reassignment passed')
+}finally{server.close()}
