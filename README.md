@@ -66,7 +66,11 @@
 | 在本地修改源码、运行测试 | [参与开发](./CONTRIBUTING.md) |
 | 报告安全问题 | [安全说明](./SECURITY.md) |
 
+## 社区交流
+
 QQ 交流群：**159656707**
+
+<a href="./docs/qq-group.png"><img src="./docs/qq-group.png" alt="序钥 QQ 交流群二维码，群号 159656707" width="280"></a>
 
 ## 开源许可
 
