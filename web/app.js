@@ -1,5 +1,8 @@
 'use strict'
 const $=s=>document.querySelector(s)
+const projectInfo=$('#project-info')
+if(projectInfo)console.info(projectInfo.content.textContent.trim())
+
 const root=$('#root'),modal=$('#modal')
 function icon(name){
   return `<svg class="icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" focusable="false"><use href="/icons.svg#${name}"/></svg>`
