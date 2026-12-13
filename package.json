@@ -1,6 +1,6 @@
 {
   "name": "keydesk",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "序钥 · 自托管的软件许可证管理系统",
   "license": "MIT",

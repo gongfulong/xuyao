@@ -50,6 +50,7 @@ async function api(op,data={}){
   return v
 }
 function auth(setup){
+  history.replaceState(null,'')
   dateRange.close()
   const lines=Array.from({length:40},(_,i)=>{
     const r=110+i*16
@@ -74,6 +75,8 @@ async function load(id=s?.app??Number(localStorage.app)){
   const req=++serial
   const state=await api('state',{app:id})
   if(req!==serial)return
+  if(!s&&history.state?.userId===state.user.id&&typeof history.state.page==='string')page=history.state.page
+  if(s&&s.user.id!==state.user.id)page='home'
   if(s?.app!==state.app||s?.user.id!==state.user.id){licenses.reset();sales.reset();desk.reset()}
   s=state
   a=s.apps.find(x=>x.id===s.app)
@@ -141,6 +144,10 @@ function render(){
   const menu=owner()?groups:sales.menu()
   const labels=owner()?titles:sales.titles
   if(!owner()&&!sales.visible(page)||!Object.hasOwn(labels,page))page='home'
+  // Keep only the authorized navigation target in this tab's current entry.
+  const saved=history.state
+  if(saved?.page!==page||saved.userId!==s.user.id||saved.app!==s.app)
+    history.replaceState({page,userId:s.user.id,app:s.app},'')
   root.innerHTML=`<aside>${brand}<nav>${menu.map(([title,...items])=>`<small>${title}</small>${items.map(([i,t])=>btn('go:'+i,t,page===i?'active':'',i)).join('')}`).join('')}</nav>
   </aside>
   <main><header><div>${btn('menu','','plain mobile','menu')}<button type="button" class="plain fold" data-act="fold" aria-label="折叠或展开侧栏">${icon('fold')}</button></div>
@@ -362,6 +369,6 @@ document.addEventListener('submit',async e=>{
 async function init(){
   const info=await api('info')
   if(!info.logged)auth(info.setup)
-  else await load()
+  else await load(history.state?.app)
 }
 init().catch(err=>toast(err.message))
