@@ -1,0 +1,14 @@
+{
+  "name": "keydesk",
+  "version": "0.3.0",
+  "private": true,
+  "description": "序钥 · 自托管的软件许可证管理系统",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node tests/api.mjs && node tests/billing.mjs && node tests/admins.mjs && node tests/restart.mjs && node tests/security.mjs",
+    "test:clients": "node tests/clients.mjs",
+    "test:ui": "node tests/ui.cjs"
+  }
+}
