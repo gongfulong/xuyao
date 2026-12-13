@@ -17,8 +17,6 @@
   <a href="./CONTRIBUTING.md">参与开发</a>
 </p>
 
-<p align="center">QQ 交流群：<strong>159656707</strong></p>
-
 ## 界面预览
 
 | 授权概览 | 许可证管理 |
@@ -67,6 +65,8 @@
 | 在 Windows Server 或 Linux 上运行服务 | [部署、备份和恢复](./deploy/README.md) |
 | 在本地修改源码、运行测试 | [参与开发](./CONTRIBUTING.md) |
 | 报告安全问题 | [安全说明](./SECURITY.md) |
+
+QQ 交流群：**159656707**
 
 ## 开源许可
 
