@@ -1,0 +1,9 @@
+*
+!server.mjs
+!db.sql
+!web/
+!web/**
+!lib/
+!lib/**
+!scripts/
+!scripts/**
