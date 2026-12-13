@@ -70,7 +70,7 @@
 
 | QQ 交流群：159656707 |
 | :---: |
-| <a href="./docs/qq-group.png"><img src="./docs/qq-group.png?v=ed8812c" alt="序钥 QQ 交流群二维码" width="280"></a> |
+| <a href="./docs/qq-group.png"><img src="./docs/qq-group.png" alt="序钥 QQ 交流群二维码" width="280"></a> |
 
 ## 开源许可
 
