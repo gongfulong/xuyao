@@ -1,0 +1,29 @@
+[Unit]
+Description=Xuyao Licensing
+After=network.target
+
+[Service]
+User=xuyao
+Group=xuyao
+StateDirectory=xuyao
+StateDirectoryMode=0700
+WorkingDirectory=/opt/xuyao
+Environment=NODE_ENV=production
+Environment=PUBLIC_ORIGIN=https://licenses.example.com
+Environment=TRUSTED_PROXY=127.0.0.1
+Environment=DATA_DIR=/var/lib/xuyao
+ExecStart=/usr/bin/node /opt/xuyao/server.mjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

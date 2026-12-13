@@ -1,0 +1,21 @@
+# Replace both the example domain and the allowed management addresses.
+licenses.example.com {
+    header Strict-Transport-Security "max-age=31536000"
+    @public path /api/v2/* /download/*
+    @management remote_ip 127.0.0.1 ::1
+    route {
+        handle @public {
+            reverse_proxy 127.0.0.1:8787 {
+                header_up X-Real-IP {remote_host}
+                header_up -X-Region
+            }
+        }
+        handle @management {
+            reverse_proxy 127.0.0.1:8787 {
+                header_up X-Real-IP {remote_host}
+                header_up -X-Region
+            }
+        }
+        respond 403
+    }
+}
