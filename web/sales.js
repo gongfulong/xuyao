@@ -45,7 +45,7 @@ const sales=(()=>{
     switch(page){
       case 'home':return desk.overview([s.onlineLicenses,s.onlineDevices,s.online],!a.enabled||!plans.length?unavailable():'')
       case 'block':return blacklist()
-      case 'key':return !a.enabled||!plans.length?unavailable():desk.pages.key()
+      case 'key':return !a.enabled||!plans.length?trialUI.entry()+unavailable():desk.pages.key()
       case 'sale':{
         const sold=cards.filter(c=>c.sold).sort((x,y)=>y.sold-x.sold)
         return summary(sold)+panel('我的销售记录',hint('仅统计本人发出并登记售出的在册卡密，金额按卡种单价计算。')+

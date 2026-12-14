@@ -45,6 +45,11 @@ const desk=(()=>{
       <div class="admin-rights"><h4>${icon('users')}管理员管理</h4><div class="actions">
         ${flag('canBanAdmin','封禁','可封禁和解封直属下级，不能解除超级管理员的封禁')}
         ${flag('canAddAdmin','新增','可添加直属下级，并在本人权限范围内编辑下级权限')}</div></div>
+      <div class="admin-rights"><h4>${icon('trial')}试用口令</h4><div class="actions">
+        ${flag('canTrialCreate','生成','可生成并查看本次口令')}
+        ${flag('canTrialExport','导出','可导出本人生成的口令')}
+        ${flag('canTrialRecords','领取记录','可查询本人口令的领取记录')}
+        ${flag('canTrialManage','管理','可启停、删除本人口令，配合领取记录权限可终止试用')}</div></div>
       <div class="admin-rights"><h4>${icon('lock')}安全管理</h4><div class="actions">
         ${flag('canBlacklist','黑名单','查看本人发出的已封禁许可证，解封需另行授权')}</div></div></div>`
   }
@@ -235,7 +240,7 @@ const desk=(()=>{
     for(const field of modal.querySelectorAll('.point-options input'))field.disabled=!p.points
   }
   function issue(){
-    return `<section class="issue"><div class="row"><h3>许可证生成</h3>${refresh()}</div>
+    return `<section class="issue"><div class="row"><h3>许可证生成</h3><div class="actions">${trialUI.entry()}${refresh()}</div></div>
       <form data-op="issue">${table('选择|许可证类型|有效期|点数|'+(owner()?'价格':'进货价'),plans.map((p,i)=>[
         `<input type="radio" name="plan" aria-label="${esc(p.name)}" value="${p.id}" ${!i?'checked':''}>`,
         `<strong>${esc(p.name)}</strong>`,duration(p.days),p.points||'—',`<b class="cost">${owner()?price(p.price):units(p.cost)}</b>`]))}
@@ -257,6 +262,27 @@ const desk=(()=>{
       `当前余额　<b>${units(s.wallet.balance)}</b><br>本次扣款　<strong>${units(due)}</strong> ${bad?badge(!p.cost?'未设置进货价':'余额不足','red'):''}`
   }
   const policies=[['server','服务端','登录与客户端版本','server'],['device','设备更换','绑定方式与更换规则','laptop'],['trial','试用','试用时长与间隔','trial'],['license','许可证管理','使用与发卡限制','card'],['safe','请求安全','请求频率与区域规则','block']]
+  const geoSources={proxy:'可信代理',offline:'离线库',loopback:'本机回环',private:'内网或共享地址',reserved:'保留地址',unknown:'未知地区',error:'离线库不可用'}
+  function regionName(code){
+    if(!code)return '—'
+    if(!/^[A-Z]{2}$/.test(code)||!Intl.DisplayNames)return code
+    const name=new Intl.DisplayNames(['zh-CN'],{type:'region',fallback:'none'}).of(code)
+    return name?name+'（'+code+'）':code
+  }
+  function geoInfo(){
+    const g=s.geoStatus
+    const database=g.database==='ready'?'离线库已加载 · IPv4 '+g.ipv4+' 段 · IPv6 '+g.ipv6+' 段':
+      g.database==='error'?'离线库加载失败，请检查配置':'未配置离线库'
+    return hint(database+'<br>可信代理地区代码'+(g.proxy?'已开启':'未开启'))+
+      hint('在黑名单中添加地区代码，按完整代码匹配。白名单会拒绝所有未识别的地址，包括内网和本机。')+
+      btn('desk:geoLookup','测试离线识别','','filter')
+  }
+  async function geoLookup(f){
+    const output=f.querySelector('output')
+    output.textContent=''
+    const row=await api('geoLookup',{address:f.elements.address.value})
+    output.textContent=[row.address,geoSources[row.geoSource],row.region?regionName(row.region):''].filter(Boolean).join(' · ')
+  }
   function policy(){
     const cfg=s.settings
     const toggle=(key,label,on=cfg[key])=>`<label class="setting">${label}<input type="checkbox" name="${key}" ${on?'checked':''}></label>`
@@ -266,9 +292,11 @@ const desk=(()=>{
         n('expireVersion','已使用版本闲置过期时间（秒，0 关闭）',315360000)+toggle('strict','启用严格客户端版本检查')+
         hint('启用后，仅允许已登记、启用且未过期的客户端版本。')+'<h4>软件信息</h4>'+input('name','软件名称',a.name)+'<h4>管理员权限</h4>'+toggle('online','允许管理员查看本人发卡的在线许可证、设备和实例数量'),
       device:toggle('swap','设备满额时自动更换最早使用的设备')+n('cooldown','首次激活或上次换机后的等待时间（小时）',8760)+n('maxSwaps','每张卡最多换机次数（0 不限）',10000)+n('penalty','换机扣除时长（分钟）',525600),
-      trial:toggle('trial','允许按设备试用')+n('trialMinutes','每次试用时长（分钟）',525600,1)+n('trialGap','试用结束后等待（小时，0 仅允许一次）',87600),
+      trial:select('trial','试用模式',options([[0,'关闭'],[1,'按设备试用'],[2,'口令试用']],cfg.trial))+
+        hint('口令试用按各口令的领取规则计时。切换模式后，原模式暂停验证，计时继续。')+
+        btn('trials:open','试用口令','','trial')+'<h4>按设备试用设置</h4>'+n('trialMinutes','每次试用时长（分钟）',525600,1)+n('trialGap','试用结束后等待（小时，0 仅允许一次）',87600),
       license:number('ttl','会话超时（秒）',a.ttl,3600,60)+n('quota','管理员单批发卡上限',500,1)+hint('所有管理员必须预付。修改会话超时会结束当前软件的在线会话。'),
-      safe:n('rate','每个来源地址每分钟允许激活请求数',600,1)+select('geo','地理位置规则',options([['off','关闭'],['block','拦截名单中的地区'],['allow','只允许名单中的地区']],cfg.geo))+hint('地区识别需要本机可信代理提供地区代码。启用白名单前请确认代理已配置。')
+      safe:n('rate','每个来源地址每分钟允许激活请求数',600,1)+select('geo','地理位置规则',options([['off','关闭'],['block','拦截名单中的地区'],['allow','只允许名单中的地区']],cfg.geo))+geoInfo()
     }
     return `<div class="policies"><section><h4>策略类别</h4>${policies.map(([k,t,d,i])=>btn('desk:tab-'+k,`<span>${t}<small>${d}</small></span>`,tab===k?'chosen':'',i)).join('')}</section>
     ${panel(policies.find(x=>x[0]===tab)[1]+'策略',form('policy',fields[tab]),refresh())}</div>`
@@ -284,7 +312,8 @@ const desk=(()=>{
       input('url','安装包 HTTPS 地址',a.url,'url')+textField('notice','更新说明',a.notice,'maxlength="500"'),'发布更新'))
   }
   function deliveryPage(){
-    const nav=tabs([['new','应用发布'],['list','应用列表']],dist,'dist')
+    const nav=tabs([['new','应用发布'],['list','应用列表'],['page','下载页面']],dist,'dist')
+    if(dist==='page')return nav+downloadUI.editor()
     if(dist==='list')return nav+panel('已发布应用',table('名称|文件数|大小|发布时间|操作',s.deliveries.map(x=>[
       esc(x.title),x.files,(x.size/1048576).toFixed(2)+' MB',stamp(x.created),
       `<a download href="/download/${x.token}">下载</a>　`+link('desk:url-'+x.id,'复制地址')+'　'+link('desk:unpublish-'+x.id,'撤回')])))
@@ -341,7 +370,7 @@ const desk=(()=>{
     const list=[...s.blocked.map(x=>({...x,kind:'device',value:x.device.slice(0,16)+'…'})),...s.rules]
     return `<section class="directory"><div class="row"><div class="actions">${search('搜索规则或备注')}${tabs([['all','全部'],...Object.entries(ruleNames)],rules,'rules')}</div>${plus('block','创建黑名单')}</div>
     ${table('拦截规则|类型|创建时间|到期状态|备注|操作',list.filter(x=>rules==='all'||x.kind===rules).map(x=>[
-      esc(x.value),ruleNames[x.kind],stamp(x.created),x.expires&&x.expires<=s.now?badge('已过期','gray'):expiry(x.expires),esc(x.note),
+      esc(x.kind==='region'?regionName(x.value):x.value),ruleNames[x.kind],stamp(x.created),x.expires&&x.expires<=s.now?badge('已过期','gray'):expiry(x.expires),esc(x.note),
       link((x.kind==='device'?'unblock:':'desk:unrule-')+x.id,'移除')]))}</section>`
   }
   function recycle(){
@@ -438,10 +467,11 @@ const desk=(()=>{
       ${metric(admin?'管理员余额合计':'余额',balance,'wallet')}
       ${metric('许可证数量',count,'card')}
       ${metric('当前在线',numbers,'pulse')}</div>
-      <div class="split">${kinds}${panel('今日激活数量',activationChart(),badge('北京时间','gray'))}</div>`
+      <div class="split">${kinds}${panel('今日激活数量',activationChart(),'<div class="actions wrap">'+badge('北京时间','gray')+link('usage:open','用户统计')+'</div>')}</div>`
   }
   function home(){
-    if(!a||!plans.length&&!cards.length)return guide()
+    if(!a)return guide()
+    if(!plans.length&&!cards.length)return guide()+btn('usage:open','用户统计','','pulse')
     const live=bindings.filter(x=>x.online)
     const values=[new Set(live.map(x=>x.card)).size,new Set(live.map(x=>x.device)).size,live.reduce((n,x)=>n+x.online,0)]
     const unpriced=plans.filter(p=>!p.price)
@@ -455,6 +485,7 @@ const desk=(()=>{
   }
   const pages={home,user:admins,tag:plansPage,key:issue,policy,versions,send:deliveryPage,block:blacklist,bin:recycle,log:logPage,sale:statistics}
   function heading(){
+    if(page==='log'&&owner())return btn('security:audit','操作审计','','log')+refresh()
     if(['card','tag','key','home'].includes(page))return ''
     if(page==='app')return plus('createApp','添加软件')
     if(page==='user')return `<div class="actions">${owner()?btn('desk:history','统计详情','plain','log'):''}${btn('desk:hide',hide?'显示信息':'隐藏信息','plain','eye')}${refresh()}</div>`
@@ -480,6 +511,10 @@ const desk=(()=>{
       await api(op,{id,app:a?.id,...data});closeModal();await load();toast('操作成功')
     }
     switch(op){
+      case 'geoLookup':return show('测试离线识别',form('geoLookup',
+        input('address','IPv4 或 IPv6 地址','','text','required maxlength="45" autocomplete="off"')+
+        hint('只查询本机离线库，不调用外部服务。此测试不包含代理提供的地区。')+
+        '<output role="status"></output>','查询'))
       case 'goDeliveries':page='send';dist='list';break
       case 'eye':{
         const pass=$('.reveal-pass input')
@@ -493,7 +528,7 @@ const desk=(()=>{
       case 'import':return licenseIO.open()
       case 'hide':hide=!hide;break
       case 'password':return show('重置密码 · '+esc(x.name),ask('resetAgent',hidden('id',id)+input('current','你的当前密码','','password')+input('password','管理员新密码','','password','required minlength="12" maxlength="128" autocomplete="new-password"')+hint('重置后，该管理员须重新登录。')))
-      case 'manage':return show('管理员 · '+esc(x.name),`<div class="actions wrap">${btn('desk:history-'+id,'余额明细')}${btn('desk:password-'+id,'重置密码')}${banButton(x)}${btn('removeAdmin:'+id,'移除管理员','danger')}</div>`)
+      case 'manage':return show('管理员 · '+esc(x.name),`<div class="actions wrap">${btn('desk:history-'+id,'余额明细')}${btn('desk:password-'+id,'重置密码')}${btn('security:reset-'+id,'重置双因素认证')}${banButton(x)}${btn('removeAdmin:'+id,'移除管理员','danger')}</div>`)
       case 'credit':return show('调整余额 · '+esc(x.name),ask('credit',hidden('id',id)+hint('当前余额 '+units(x.balance))+cash('amount','调整金额（元，负数为扣减）','',-90000000)+textField('note','备注')))
       case 'history':return walletHistory(id)
       case 'vouchers':case 'voucher':return vouchers(v==='list')
@@ -526,8 +561,8 @@ const desk=(()=>{
       case 'url':await navigator.clipboard.writeText(location.origin+'/download/'+s.deliveries.find(x=>x.id===id).token);return toast('下载地址已复制')
       case 'logs':return queryLogs(fullDay(v))
       default:{
-        const message={restoreBatch:'恢复这批许可证',unrule:'移除规则',unpublish:'撤回下载链接并删除对应分发包',retire:'下架此卡种，保留已发卡密',versionRemove:'删除此版本',revoke:'作废这张余额卡'}[op]
-        if(message&&confirm('确认'+message+'？'))await save(op)
+        const message={restoreBatch:'恢复这批许可证',unrule:'移除规则',unpublish:'删除该分发包并使直链失效，同时撤回使用它的公开下载页面',retire:'下架此卡种，保留已发卡密',versionRemove:'删除此版本',revoke:'作废这张余额卡'}[op]
+        if(message&&confirm('确认'+message+'？'))await save(op,op==='unpublish'?{pack:s.deliveries.find(x=>x.id===id).token}:{})
         return
       }
     }
@@ -536,6 +571,7 @@ const desk=(()=>{
   function prepare(op,b,form,data){
     if(op==='suspend')b.disabled=Number(b.disabled)
     if(op==='account'&&b.action==='add'||op==='access'){
+      for(const k of trialUI.flags)b[k]=Number(data.has(k))
       b.canBlacklist=Number(data.has('canBlacklist'))
       b.canBanAdmin=Number(data.has('canBanAdmin'))
       b.canAddAdmin=Number(data.has('canAddAdmin'))
@@ -555,6 +591,7 @@ const desk=(()=>{
     if(op==='policy'){
       for(const el of form.querySelectorAll('input[type=checkbox]'))b[el.name]=Number(el.checked)
       for(const el of form.querySelectorAll('input[type=number]'))b[el.name]=Number(el.value)
+      if('trial' in b)b.trial=Number(b.trial)
       if('disabled' in b)b.enabled=1-b.disabled
     }
     if('expires' in b)b.expires=b.expires?beijing(b.expires):null
@@ -606,6 +643,6 @@ const desk=(()=>{
       files.push(...el.files);el.value='';$('#files').innerHTML=fileTable()
     }
   })
-  return {heading,pages,overview,action,reset,profileForm,planForm,estimate,prepare,upload,units,rights,beijing,
+  return {heading,pages,overview,geoLookup,geoSources,regionName,action,reset,profileForm,planForm,estimate,prepare,upload,units,rights,beijing,
     clearLog,manageDistribution(){dist='list'}}
 })()

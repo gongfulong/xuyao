@@ -47,6 +47,7 @@ try {
   assert.equal(upgraded.prepare('SELECT balance FROM wallets WHERE id=2').get().balance,0)
   assert.equal(upgraded.prepare('SELECT parentId FROM wallets WHERE id=2').get().parentId,1)
   assert.equal(upgraded.prepare('SELECT canAddAdmin+canBanAdmin AS grants FROM wallets WHERE id=2').get().grants,0)
+  assert.equal(upgraded.prepare('SELECT canTrialCreate+canTrialExport+canTrialManage+canTrialRecords AS grants FROM wallets WHERE id=2').get().grants,0)
   assert.equal(upgraded.prepare('SELECT canBlacklist FROM wallets WHERE id=2').get().canBlacklist,1)
   assert.equal(upgraded.prepare('SELECT instances FROM plans').get().instances,1)
   assert.equal(upgraded.prepare('SELECT digest FROM cards').get().digest,'digest')

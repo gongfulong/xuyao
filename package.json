@@ -7,8 +7,13 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node tests/api.mjs && node tests/billing.mjs && node tests/admins.mjs && node tests/restart.mjs && node tests/security.mjs",
+    "test": "node tests/api.mjs && node tests/billing.mjs && node tests/admins.mjs && node tests/restart.mjs && node tests/security.mjs && node tests/backups.mjs && node tests/account-security.mjs && node tests/trials.mjs && node tests/geo.mjs && node tests/statistics.mjs && node tests/downloads.mjs",
+    "test:deploy": "node tests/deployment.mjs",
+    "test:docker": "node tests/deployment.mjs docker",
+    "test:windows": "node tests/windows.mjs",
+    "test:stats": "node tests/statistics-perf.cjs",
+    "test:audit": "node tests/audit-perf.mjs",
     "test:clients": "node tests/clients.mjs",
-    "test:ui": "node tests/ui.cjs"
+    "test:ui": "node tests/ui.cjs && node tests/backup-ui.cjs && node tests/security-ui.cjs && node tests/trial-ui.cjs && node tests/statistics-ui.cjs && node tests/downloads-ui.cjs"
   }
 }

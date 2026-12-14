@@ -1,6 +1,8 @@
 """序钥 v2 的 Python 客户端。安装依赖见 requirements.txt。"""
 import base64
+from datetime import datetime, timedelta, timezone
 import hashlib
+from http.client import HTTPException
 import json
 import os
 import secrets
@@ -92,8 +94,21 @@ class KeyDesk:
     def release(self):
         return self._post("version")
 
-    def trial(self):
-        return self._post("trial")
+    def trial(self, code=None):
+        if code is None:
+            return self._post("trial")
+        result = self._post("trial", trialCode=code)
+        if type(result.get("claim")) is not int or result["claim"] < 1:
+            raise ValueError("服务未返回试用领取编号")
+        return result
+
+    def trial_status(self, claim):
+        if type(claim) is not int or claim < 1:
+            raise ValueError("领取编号无效")
+        result = self._post("trial", claim=claim)
+        if result.get("claim") != claim:
+            raise ValueError("试用领取编号不匹配")
+        return result
 
     def _login(self, op, **args):
         self.token = None
@@ -124,13 +139,76 @@ class KeyDesk:
             return self._post("logout", token=token)
 
 
-if __name__ == "__main__":
+def describe(result, elapsed=0):
+    expires = result["expires"]
+    if expires is None:
+        text = "永久有效" if result.get("remaining") is None else "无时间限制"
+    else:
+        end = datetime.fromtimestamp(expires / 1000, timezone(timedelta(hours=8)))
+        seconds = max(0, (expires - result["serverTime"] - int(elapsed * 1000) + 999) // 1000)
+        days, rest = divmod(seconds, 86400)
+        hours, rest = divmod(rest, 3600)
+        minutes, seconds = divmod(rest, 60)
+        text = f"到期 {end:%Y-%m-%d %H:%M:%S}（北京时间） 剩余 {days} 天 {hours:02}:{minutes:02}:{seconds:02}"
+    if result.get("remaining") is not None:
+        text += f"  剩余点数 {result['remaining']}"
+    return text
+
+
+def monitor(result, refresh, continuous):
+    # Only the signed server response authorizes use. The countdown is informational.
+    while True:
+        start = time.monotonic()
+        interval = result["heartbeat"]
+        print(describe(result), "校验间隔", interval, "秒")
+        if not continuous:
+            print("复核成功", describe(refresh()))
+            return
+        wait = interval
+        if result["expires"] is not None:
+            wait = min(wait, (result["expires"] - result["serverTime"]) / 1000)
+        while True:
+            elapsed = time.monotonic() - start
+            if elapsed >= wait:
+                break
+            time.sleep(min(1, wait - elapsed))
+            print("\\r" + describe(result, time.monotonic() - start), end="", flush=True)
+        print()
+        result = refresh()
+
+
+def main():
     from getpass import getpass
     client = KeyDesk(input("服务地址（回车使用本机）") or "http://127.0.0.1:8787",
                      input("应用 ID "), input("测试设备 ID "), pin=input("验签公钥 "),
                      key_file=input("本机设备私钥路径 "), version=input("版本号 ") or "1.0.0")
-    result = client.activate(getpass("卡密 "))
-    print("激活成功，下次心跳间隔", result["heartbeat"], "秒")
-    client.heartbeat()
-    client.logout()
-    print("已退出，设备仍保留绑定")
+    mode = input("回车使用卡密，1 按设备试用，2 口令试用 ").strip()
+    if mode == "1":
+        print(describe(client.trial()))
+        return
+    if mode not in ("", "2"):
+        raise ValueError("模式无效")
+    continuous = input("持续校验？输入 y 开启，Ctrl+C 退出 ").strip().lower() == "y"
+    try:
+        if mode == "2":
+            result = client.trial(getpass("试用口令 "))
+            monitor(result, lambda: client.trial_status(result["claim"]), continuous)
+        else:
+            monitor(client.activate(getpass("卡密 ")), client.heartbeat, continuous)
+    finally:
+        if client.token:
+            client.logout()
+            print("\\n已退出，设备仍保留绑定")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\\n已停止本地校验")
+    except Rejected as exc:
+        raise SystemExit(f"授权被拒绝，已停止使用（{exc.code}）{exc}") from None
+    except (OSError, HTTPException, EOFError):
+        raise SystemExit("无法连接服务或读取本机文件，已停止使用，请检查网络与设备私钥") from None
+    except (ValueError, TypeError, KeyError):
+        raise SystemExit("配置或服务响应无效，已停止使用") from None

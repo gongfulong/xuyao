@@ -395,6 +395,81 @@ dialog:has(.key-export){--width:454px}
 }
 .edit-fields{display:grid;gap:12px;min-height:55px;min-width:0}
 .edit-fields [hidden]{display:none}
+form[data-op=backupSave] label[hidden]{display:none}
+#modal[aria-label="备份与恢复"] .muted{overflow-wrap:anywhere}
+main>.backup-alert{white-space:normal;max-width:100%;margin:10px 0 0}
+#security-notice:not(:empty){padding:6px 4%;background:#fff7eb}
+#security-notice .plain{color:#955214;white-space:normal;text-align:left}
+#factor-qr{display:block;max-width:100%;height:auto;margin:auto}
+#modal[aria-label="用户统计"]{width:min(940px,95vw)}
+.usage{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.usage .muted,.usage .scroll,.usage form,.usage .actions{margin:0}
+.usage form{display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:none}
+.usage .range-trigger{max-width:100%;white-space:normal}
+.usage .chosen{background:#ecf2ff;color:var(--blue);border-color:#e0ebff}
+.usage-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:#f6f9ff;padding:15px 0;border-radius:9px}
+.usage-counts div{text-align:center;color:#647693}
+.usage-counts div+div{border-left:1px solid #e3ebf9}
+.usage-counts strong{display:block;font-size:21px;margin-top:6px;color:#27344a}
+.usage-bars{border-bottom:1px solid var(--line);background:repeating-linear-gradient(to top,transparent 0 24px,#f1f4fa 24px 25px)}
+.usage-bars rect:hover{fill:var(--blue)}
+.usage .row small{color:#647693}
+@media(max-width:700px){
+  .usage .actions{gap:6px}
+  .usage{gap:10px}
+  .usage button{padding:8px;font-size:13px}
+  .usage .date-range{width:100%;min-width:0}
+  .usage-counts{font-size:12px}
+  .usage-counts strong{font-size:18px}
+  .usage :is(th,td){padding:9px 4px;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+  .usage-daily :is(th,td):first-child{width:50px}
+  .usage-online :is(table,tbody){display:block}
+  .usage-online thead{display:none}
+  .usage-online tr{display:grid;grid-template-columns:1fr auto;border-bottom:1px solid var(--line);padding:8px 0}
+  .usage-online td{border:none;padding:4px}
+  .usage-online td:nth-child(n+5){grid-column:1/-1}
+  .usage-online td:nth-child(3):before{content:"设备 "}
+  .usage-online td:nth-child(4):before{content:"实例 "}
+  .usage-online td:nth-child(5):before{content:"活跃 "}
+  .usage-online td:nth-child(6):before{content:"到期 "}
+}
+#modal[aria-label="试用口令"]{width:min(1080px,95vw)}
+#modal .trial-table .scroll{margin:14px 0}
+#modal .trial-table .danger{color:#df3854}
+@media(max-width:760px){
+  #modal .trial-table :is(table,tbody){display:block}
+  #modal .trial-table thead{display:none}
+  #modal .trial-table tr{display:grid;grid-template-columns:1fr auto;padding:10px 0;border-bottom:1px solid var(--line)}
+  #modal .trial-table td{padding:4px;border:none;white-space:normal;overflow-wrap:anywhere}
+  #modal .trial-table td:nth-child(n+3){grid-column:1/-1}
+  #modal .trial-table td:nth-child(3):before{content:"领取 "}
+  #modal .trial-table td:nth-child(5):before{content:"已领 / 总数 "}
+  #modal .trial-records td:nth-child(4):before{content:"到期 "}
+  #modal .trial-records td:nth-child(5):before{content:""}
+}
+#modal .trial-table td small{display:block;max-width:200px;white-space:normal;overflow-wrap:anywhere}
+#modal [data-op="trialCreate"] .date-range{max-width:100%}
+#modal[aria-label="操作审计"]{width:min(1040px,95vw)}
+.audit-region{display:block;white-space:normal;overflow-wrap:anywhere;max-width:90px}
+form[data-op=geoLookup] output{overflow-wrap:anywhere;color:var(--blue)}
+#modal[aria-label="审计详情"] p,#audit-check{overflow-wrap:anywhere}
+form[data-op=auditQuery]{display:grid;max-width:none;grid-template-columns:repeat(3,minmax(0,1fr));align-items:end;gap:12px}
+form[data-op=auditQuery] .range-trigger{width:100%;white-space:normal}
+@media(max-width:760px){
+  form[data-op=auditQuery]{grid-template-columns:repeat(2,minmax(0,1fr))}
+  form[data-op=auditQuery] .date-range{grid-column:1/-1}
+  #modal[aria-label="操作审计"] :is(th,td){padding:9px 4px;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+  #modal[aria-label="操作审计"] :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(6),:nth-child(7)){display:none}
+  #modal[aria-label="操作审计"] :is(th,td):nth-child(2){width:88px}
+  #modal[aria-label="操作审计"] td:first-child button{white-space:normal;overflow-wrap:anywhere}
+  #security-notice .row{flex-wrap:nowrap}
+}
+@media(max-width:520px){
+  .backup-actions{display:grid;grid-template-columns:1fr 1fr}
+  .backup-jobs :is(td,th){padding:10px 5px;font-size:13px}
+  .backup-jobs :is(td,th):nth-child(3){display:none}
+  .backup-jobs td:nth-child(2) span{display:block}
+}
 .edit-fields .muted{font-size:13px;line-height:1.65}
 .edit-fields .tick{justify-self:end}
 .op-edit fieldset{border:0;min-width:0;margin:0;padding:0;min-height:55px}

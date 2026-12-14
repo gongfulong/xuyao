@@ -12,17 +12,29 @@ function read(db,table){
 }
 
 // A snapshot never overwrites an existing directory. The same checks run on restore.
-export async function snapshot(from,to){
+export async function snapshot(from,to,{includeBackupKey=true}={}){
   const src=join(from,database),dest=join(to,database)
   if(!existsSync(src))throw Error('源数据库不存在')
   mkdirSync(to,{mode:0o700})
   const source=new DatabaseSync(src,{readOnly:true})
   try {await backup(source,dest)} finally {source.close()}
+  validateSnapshot(to,from,includeBackupKey)
+}
+
+// During restore, check the paired files in place without creating new keys.
+export function validateSnapshot(to,from=to,includeBackupKey=false){
+  const src=join(from,database),dest=join(to,database)
   const check=new DatabaseSync(dest,{readOnly:true})
   try{
     if(check.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||check.prepare('PRAGMA foreign_key_check').get())
       throw Error('数据库完整性校验失败')
     const aes=read(check,'export_key'),signing=read(check,'signing_identity')
+    const backupKey=read(check,'backup_settings')?.keyHash
+    if(includeBackupKey&&backupKey){
+      const data=readFileSync(src+'.backup.key')
+      if(data.length!==32||sha(data)!==backupKey)throw Error('备份恢复密钥不匹配')
+      writeFileSync(dest+'.backup.key',data,{mode:0o600,flag:'wx'})
+    }
     for(const suffix of ['.key','.signing.pem']){
       const record=suffix==='.key'?aes:signing
       if(!record&&!existsSync(src+suffix))continue
@@ -34,7 +46,7 @@ export async function snapshot(from,to){
         const pin=createPublicKey(key).export({type:'spki',format:'der'}).toString('base64url')
         if(key.asymmetricKeyType!=='ed25519'||signing&&pin!==signing.pin)throw Error('签名私钥不匹配')
       }
-      writeFileSync(dest+suffix,data,{mode:0o600,flag:'wx'})
+      if(src!==dest)writeFileSync(dest+suffix,data,{mode:0o600,flag:'wx'})
     }
   }finally{check.close()}
 }

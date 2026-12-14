@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim
 WORKDIR /srv/keydesk
 COPY db.sql server.mjs ./
 COPY lib/ ./lib/
-COPY scripts/ ./scripts/
+COPY scripts/snapshot.mjs scripts/restore.mjs scripts/recover-owner.mjs ./scripts/
 COPY web/ ./web/
 RUN mkdir -m 700 data && chown node:node data
 USER node

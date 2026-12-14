@@ -24,7 +24,8 @@ Download and unpack the source. The server uses Node.js 24 and SQLite and has no
 
 | Platform | Run from the project root |
 | --- | --- |
-| Windows | Double-click `start.cmd` |
+| Windows, managed | Double-click `install.cmd` in the full source tree. Use `start.cmd` and `update.cmd` in `%LOCALAPPDATA%\XuYao` after installation. [Deployment guide](../deploy/README.md#Windows-托管安装与更新) |
+| Windows, portable | Double-click `start.cmd` |
 | Linux | `node server.mjs` |
 | Docker Compose | `docker compose up -d --build` |
 

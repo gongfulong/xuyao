@@ -6,4 +6,7 @@
 !lib/
 !lib/**
 !scripts/
-!scripts/**
+scripts/**
+!scripts/snapshot.mjs
+!scripts/restore.mjs
+!scripts/recover-owner.mjs

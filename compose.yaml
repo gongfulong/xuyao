@@ -5,6 +5,9 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       TRUSTED_PROXY: ${TRUSTED_PROXY:-}
+      GEO_IP_FILE: ${GEO_IP_FILE:-}
+      TRUST_LOCAL_REGION: ${TRUST_LOCAL_REGION:-0}
+      BACKUP_REMOTE_DIR: ${BACKUP_REMOTE_DIR:-}
       LOCAL_CONTAINER: "1"
     read_only: true
     cap_drop: [ALL]

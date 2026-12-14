@@ -1,6 +1,6 @@
 import {accounts} from './lib/accounts.mjs'
 import {randomBytes,randomInt} from 'node:crypto'
-import {isIP} from 'node:net'
+import {geolocation,normalizeIP,regionCode} from './lib/geo.mjs'
 import {mkdirSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -8,20 +8,27 @@ import {equal,random,hash,passwordHash,fail,str,num,password,version} from './li
 import {storage} from './lib/storage.mjs'
 import {protocol as createProtocol} from './lib/protocol.mjs'
 import {httpServer,sessionId} from './lib/http.mjs'
+import {trialService} from './lib/trials.mjs'
+import {downloadPages} from './lib/downloads.mjs'
+import {statistics} from './lib/statistics.mjs'
 import {licensing} from './lib/licensing.mjs'
+import {backups} from './lib/backup.mjs'
+import {createAudit} from './lib/audit.mjs'
+import {factors} from './lib/mfa.mjs'
 
 const day=86400000
 const cardJoin=' FROM cards c JOIN plans p ON c.plan=p.id '
 const deviceKey = (app,id) => hash(app.code+'|'+str(id,256))
 const required = row => row || fail('未找到对应记录',404,'MISSING')
 
-export function createDesk(path=':memory:', now=Date.now) {
+export function createDesk(path=':memory:', now=Date.now, {remoteDir,geoFile,deferJobs=false}={}) {
 
-  const origin=process.env.PUBLIC_ORIGIN,proxy=process.env.TRUSTED_PROXY
-  if(origin||proxy||process.env.NODE_ENV==='production'){
-    if(!origin||!origin.startsWith('https://')||new URL(origin).origin!==origin||!isIP(proxy))
+  const origin=process.env.PUBLIC_ORIGIN,proxy=normalizeIP(process.env.TRUSTED_PROXY)
+  if(origin||process.env.TRUSTED_PROXY||process.env.NODE_ENV==='production'){
+    if(!origin||!origin.startsWith('https://')||new URL(origin).origin!==origin||!proxy)
       throw Error('正式部署需配置 PUBLIC_ORIGIN（HTTPS，不含末尾斜杠）和 TRUSTED_PROXY（代理 IP）')
   }
+  const geo=geolocation(geoFile,Boolean(proxy)&&process.env.TRUST_LOCAL_REGION==='1')
   const store=storage(path)
   const {one,all,run,transaction,seal,unseal}=store
   let protocol
@@ -29,8 +36,11 @@ export function createDesk(path=':memory:', now=Date.now) {
   catch(e){store.close();throw e}
   const log=(app,who,event)=>run('INSERT INTO logs(app,time,actor,event) VALUES(?,?,?,?)',app,now(),who,event)
   const initialized=()=>!!one('SELECT 1 FROM admins')
+  const trail=createAudit(store,protocol.keys.audit,now)
+  const backup=backups({path,store,now,log,initialized,remoteDir,trail,deferJobs})
   let setupKey=initialized()?null:randomBytes(12).toString('hex')
   const sessions=new Map(), buckets=new Map()
+  const mfa=factors({store,audit:trail,key:protocol.keys.factor,now,sessions,limit})
   const cleanup=setInterval(()=>{
     try{protocol.prune()}catch(e){console.error('Replay cleanup failed',e.code)}
     for(const map of [sessions,buckets]) for(const [k,v] of map) if(v.until<=now()) map.delete(k)
@@ -44,6 +54,8 @@ export function createDesk(path=':memory:', now=Date.now) {
   const defaults={noAccounts:1,noRegister:1,noKeys:0,strict:0,swap:0,cooldown:24,maxSwaps:0,penalty:0,trial:0,trialMinutes:15,trialGap:24,
     rate:60,geo:'off',quota:500,online:1,expireVersion:0}
   const settings=app=>({...defaults,...JSON.parse(app.settings)})
+  const downloads=downloadPages(store,now,required)
+  const stats=statistics(store,now,settings,required)
   const {profile,allowedRights,adminFlags,configure,agentPlan,bill,balanceAction,suspendAdmin,
     accessFor,offersFor,editPermissions,addAdmin,setAccess}=accounts({one,all,run,log,now,sessions,required})
   function savePlan(app,b,audit){
@@ -74,7 +86,7 @@ export function createDesk(path=':memory:', now=Date.now) {
   function policy(app,b,invalidate,audit){
     const cfg=settings(app)
     for(const [k,min,max] of [['noAccounts',0,1],['noRegister',0,1],['noKeys',0,1],['strict',0,1],['swap',0,1],['cooldown',0,8760],['maxSwaps',0,10000],
-      ['penalty',0,525600],['trial',0,1],['trialMinutes',1,525600],['trialGap',0,87600],['rate',1,600],['quota',1,500],['online',0,1],['expireVersion',0,315360000]]){
+      ['penalty',0,525600],['trial',0,2],['trialMinutes',1,525600],['trialGap',0,87600],['rate',1,600],['quota',1,500],['online',0,1],['expireVersion',0,315360000]]){
       if(k in b)cfg[k]=num(b[k],min,max)
     }
     if('geo' in b){
@@ -114,9 +126,12 @@ export function createDesk(path=':memory:', now=Date.now) {
       case 'versionRemove':run('DELETE FROM versions WHERE id=? AND app=?',num(b.id),id);audit('删除版本 #'+b.id);break
       case 'rule':{
         if(!['ip','region'].includes(b.kind))fail('无效规则')
-        const value=str(b.value,64).toUpperCase()
-        if(b.kind==='ip'&&!isIP(value))fail('请输入完整的 IPv4 或 IPv6 地址')
-        run('INSERT INTO rules(app,kind,value,note,created,expires) VALUES(?,?,?,?,?,?)',id,b.kind,value,str(b.note||'',100,0),now(),b.expires?num(b.expires,1,8640000000000000):null)
+        const raw=str(b.value,64),ip=b.kind==='ip'
+        const value=ip?normalizeIP(raw):regionCode(raw)
+        if(!value)fail(ip?'请输入完整的 IPv4 或 IPv6 地址':'请输入有效的地区代码')
+        if(ip&&one("SELECT 1 FROM rules WHERE app=? AND kind='ip' AND ipKey=?",id,value))fail('该 IP 规则已存在',409)
+        run('INSERT INTO rules(app,kind,value,ipKey,note,created,expires) VALUES(?,?,?,?,?,?,?)',
+          id,b.kind,value,ip?value:null,str(b.note||'',100,0),now(),b.expires?num(b.expires,1,8640000000000000):null)
         audit('新增拦截规则 '+value);break
       }
       case 'unrule':run('DELETE FROM rules WHERE id=? AND app=?',num(b.id),id);audit('移除规则 #'+b.id);break
@@ -134,7 +149,7 @@ export function createDesk(path=':memory:', now=Date.now) {
         }
         audit('清理未售出回收记录 × '+list.length);break
       }
-      case 'unpublish':run('DELETE FROM deliveries WHERE app=? AND id=?',id,num(b.id));audit('撤回分发 #'+b.id);break
+      case 'unpublish':downloads.remove(id,num(b.id),audit,b.pack);break
       case 'logQuery':{
         if(b.day!=null)return {logs:all("SELECT * FROM logs WHERE (app=? OR app IS NULL) AND date(time/1000,'unixepoch','+8 hours')=? ORDER BY id DESC LIMIT 2000",id,str(b.day,10))}
         const start=num(b.start??0,-8640000000000000,8640000000000000)
@@ -187,7 +202,7 @@ export function createDesk(path=':memory:', now=Date.now) {
       info.wallet.rate=w.rate
       info.catalog=offersFor(w,apps.map(a=>a.id))
     }
-    const grants=w.canAddAdmin?',w.rights,w.canAddAdmin,w.canBanAdmin,w.canBlacklist':''
+    const grants=w.canAddAdmin?',w.rights,w.'+adminFlags.join(',w.'):''
     info.admins=w.canAddAdmin||w.canBanAdmin?all(`SELECT a.id,a.name,w.note,w.disabled,w.disabledBy=1 AS ownerBan${grants}
       FROM wallets w JOIN admins a ON a.id=w.id WHERE w.parentId=? AND w.id<>? ORDER BY a.id`,user.id,user.id):[]
     if(!app)return info
@@ -195,11 +210,7 @@ export function createDesk(path=':memory:', now=Date.now) {
     const policy=settings(config)
     info.quota=policy.quota
     if(policy.online){
-      const live=one(`SELECT COUNT(DISTINCT i.card) AS licenses,COUNT(DISTINCT i.device) AS devices,COUNT(*) AS instances
-        FROM instances i JOIN agent_cards ac ON i.card=ac.card JOIN cards c ON c.id=i.card JOIN plans p ON p.id=c.plan
-        WHERE ac.agent=? AND p.app=? AND i.seen>? AND (c.expires IS NULL OR c.expires>?)
-          AND c.deleted IS NULL AND NOT c.frozen AND NOT c.banned`,
-        user.id,app.id,info.now-config.ttl*1000,info.now)
+      const live=stats.live({id:app.id,ttl:config.ttl},user,info.now)
       info.online=live.instances
       info.onlineLicenses=live.licenses
       info.onlineDevices=live.devices
@@ -218,7 +229,7 @@ export function createDesk(path=':memory:', now=Date.now) {
     const app=apps.find(a=>a.id===b.app)??apps[0]
     const admins=all(`SELECT w.*,a.name,p.name AS parentName FROM admins a JOIN wallets w ON w.id=a.id
       JOIN admins p ON p.id=w.parentId WHERE a.id<>? ORDER BY a.id`,user.id).map(u=>({...u,allowed:accessFor(u.id)}))
-    const info={apps,user,app:app?.id,now:now(),admins,signingPin:protocol.pin,
+    const info={apps,user,app:app?.id,now:now(),admins,signingPin:protocol.pin,backupAlert:backup.alert(),
       catalog:all('SELECT id,name,app,price FROM plans WHERE archived=0'),ledger:all('SELECT * FROM ledger ORDER BY id DESC LIMIT 500'),
       vouchers:all('SELECT id,label,amount,note,created,redeemed,who,revoked FROM vouchers ORDER BY id DESC')}
     if(!app) return info
@@ -232,8 +243,9 @@ export function createDesk(path=':memory:', now=Date.now) {
     return {...info,cards,bindings,plans:all('SELECT * FROM plans WHERE app=? AND archived=0',id),settings:settings(app),
       versions:all('SELECT * FROM versions WHERE app=? ORDER BY id DESC',id),
       batches:all('SELECT * FROM removal WHERE app=? ORDER BY id DESC',id),
+      downloadPage:downloads.state(id),
       deliveries:all('SELECT id,title,token,created,files,length(payload) AS size FROM deliveries WHERE app=? ORDER BY id DESC',id),
-      rules:all('SELECT * FROM rules WHERE app=? ORDER BY id DESC',id),
+      geoStatus:geo.status,rules:all('SELECT id,app,kind,value,note,created,expires FROM rules WHERE app=? ORDER BY id DESC',id),
       logDays:all("SELECT DISTINCT date(time/1000,'unixepoch','+8 hours') day FROM logs WHERE app=? OR app IS NULL ORDER BY day DESC",id),
       blocked:all('SELECT * FROM blocked WHERE app=?',id),
       logs:all('SELECT * FROM logs WHERE app=? OR (app IS NULL AND ?=1) ORDER BY id DESC LIMIT 200',id,user.id)}
@@ -271,13 +283,18 @@ export function createDesk(path=':memory:', now=Date.now) {
     return ({extend:'加时',shorten:'扣时',setTime:'修改时长为'})[b.action]+' '+seconds+' 秒'
   }
   function admin(op,b,user,batch=null) {
-    if(op==='state') return snapshot(b,user)
+    if(op==='state'){
+      const {identity,...publicUser}=user
+      return snapshot(b,publicUser)
+    }
     const agent=user.role==='agent'
     if(agent&&op==='access')return editPermissions(user,b)
     if(op==='suspend')return suspendAdmin(b,user)
     if(['credit','vouchers','revoke','redeem'].includes(op))return balanceAction(op,b,user)
     if(user.restricted && (op==='createApp'||!user.allowed.includes(b.app)))
       fail('此账号没有该软件的销售权限',403,'APP_FORBIDDEN')
+    if(op==='usageQuery')return stats.query(b,user)
+    if(op.startsWith('trial'))return trials.admin(op,b,user)
     if(agent){
       if(op==='card'||op==='batch'){
         const granted=allowedRights.includes(b.action)&&JSON.parse(profile(user.id).rights).includes(b.action)
@@ -312,6 +329,8 @@ export function createDesk(path=':memory:', now=Date.now) {
       run('DELETE FROM instances WHERE card IN (SELECT c.id'+cardJoin+'WHERE p.app=?)',id)
     }
     switch(op) {
+      case 'pageSave':case 'pagePreview':case 'pagePublish':case 'pageWithdraw':
+        return downloads.manage(op,id,b,audit)
       case 'policy':return policy(app,b,invalidate,audit)
       case 'publish': {
         if(version(b.minimum)>version(b.version)) fail('最低版本不能高于最新版本')
@@ -388,7 +407,7 @@ export function createDesk(path=':memory:', now=Date.now) {
         // The outer admin transaction commits all changes and audit entries together.
         const batch=b.action==='delete'?run('INSERT INTO removal(app,actor,time) VALUES(?,?,?)',id,user.name,now()).lastInsertRowid:null
         for(const card of ids)admin('card',{...b,app:id,id:card},user,batch)
-        return {count:ids.size}
+        return {count:ids.size,batch}
       }
       case 'card': {
         const c=required(one('SELECT c.*,p.days'+cardJoin+'WHERE p.app=? AND c.id=?',id,num(b.id)))
@@ -415,6 +434,7 @@ export function createDesk(path=':memory:', now=Date.now) {
             if(c.activated)fail('许可证已激活')
             if(c.banned||c.frozen||c.expires&&c.expires<=t||c.remaining===0)fail('当前状态不允许激活')
             activateCard(c,t)
+            stats.activity(id,t,c)
             action='手动激活'
             break
           }
@@ -443,17 +463,27 @@ export function createDesk(path=':memory:', now=Date.now) {
     }
     return {}
   }
-  const {credentials,client}=licensing({one,run,now,log,limit,required,settings,normalize,deviceKey,cardJoin,rawKey,activateCard})
-  async function route(req,res,b,op,addr,region,pin) {
+  const trials=trialService(store,now,profile,required)
+  const {credentials,client}=licensing({stats,trials,one,run,now,log,limit,required,settings,normalize,deviceKey,cardJoin,rawKey,activateCard})
+  async function route(req,res,b,op,location,pin) {
     if(pin){
+      const {address:addr,region}=location
       try{
         const account=['login','register'].includes(op)?await credentials(op,b,addr):null
-        return transaction(()=>client(op,b,addr,region,account,pin))
+        return transaction(()=>{
+          const result=client(op,b,addr,region,account,pin)
+          if(!['heartbeat','version'].includes(op)&&!(op==='trial'&&b.claim!==undefined))trail.record({actor:'客户端',operation:'client.'+op,location,
+            app:one('SELECT id FROM apps WHERE code=?',b.app)?.id})
+          return result
+        })
       }
       catch(err){
         if(err.status&&err.status!==429&&op!=='heartbeat'&&typeof b.app==='string'){
           const a=one('SELECT id FROM apps WHERE code=?',b.app)
-          if(a)log(a.id,'客户端','请求失败 · '+err.code+' · '+err.message)
+          if(a)transaction(()=>{
+            log(a.id,'客户端','请求失败 · '+err.code+' · '+err.message)
+            trail.record({actor:'客户端',app:a.id,location,operation:'client.'+op,result:'failed'})
+          })
         }
         throw err
       }
@@ -461,9 +491,20 @@ export function createDesk(path=':memory:', now=Date.now) {
     const sid=sessionId(req)
     let user=sessions.get(sid)
     if(user?.until<=now()) user=null
-    if(op==='info') return {setup:!initialized(),logged:!!user}
+    if(op==='info') return {setup:!initialized(),logged:!!user,enroll:!!user?.enroll}
+    const actor=user&&trail.account(user.name)
+    try{return await manage(sid,user,actor,res,b,op,location)}
+    catch(err){
+      if(err.status!==429&&err.code!=='LOGIN'){
+        const who=op==='login'?(typeof b.name==='string'?trail.account(b.name.trim()):null):actor
+        trail.failure(op,who,location,b)
+      }
+      throw err
+    }
+  }
+  async function manage(sid,user,actor,res,b,op,location){
     if(op==='login'||op==='setup') {
-      limit('login:'+addr,10)
+      limit('login:'+location.address,10)
       if(sessions.size>=10000)fail('会话过多，请稍后重试',429,'BUSY')
       const name=str(b.name,32)
       if(op==='setup') {
@@ -474,8 +515,10 @@ export function createDesk(path=':memory:', now=Date.now) {
           run('INSERT INTO admins(name,password) VALUES(?,?)',name,pw)
           run('INSERT INTO wallets(id) VALUES(1)')
           log(null,name,'初始化系统')
+          trail.record({user:trail.account(name),operation:'setup',location})
         })
         setupKey=null
+        backup.tick()
       } else {
         limit('account:'+hash(name),30)
         const a=one('SELECT * FROM admins WHERE name=?',name)
@@ -485,21 +528,63 @@ export function createDesk(path=':memory:', now=Date.now) {
           fail('账号或密码错误',401)
       }
       if(one('SELECT disabled FROM wallets w JOIN admins a ON a.id=w.id WHERE a.name=?',name)?.disabled)fail('账号已封禁',403)
+      const login=transaction(()=>{
+        const result=mfa.login(trail.account(name),b.code,location)
+        if(!result.needsCode&&!result.enroll)log(null,name,'登录管理后台')
+        return result
+      })
+      if(login.needsCode)return login
       const id=random()
       sessions.delete(sid)
-      sessions.set(id,{name,until:now()+8*3600000})
+      sessions.set(id,{name,enroll:login.enroll,until:now()+(login.enroll?300000:8*3600000)})
       res.setHeader('Set-Cookie','kd='+id+'; Path=/; HttpOnly; SameSite=Strict'+(origin||process.env.SECURE_COOKIE==='1'?'; Secure':''))
-      log(null,name,'登录管理后台')
+      return login.enroll?{enroll:true}:{}
+    }
+    if(!user||!actor) fail('请重新登录',401,'LOGIN')
+    if(user.enroll&&!['logout','mfaBegin','mfaEnable','mfaInfo'].includes(op))fail('请先绑定验证器',403,'ENROLL')
+    if(['mfaInfo','mfaBegin','mfaEnable','mfaDisable','mfaPolicy','mfaReset'].includes(op))
+      return mfa.handle(op,b,actor,user,sid,location)
+    if(op==='geoLookup'){
+      if(actor.id!==1)fail('仅超级管理员可测试地区识别',403)
+      limit('geo-lookup:'+actor.id,60)
+      const address=normalizeIP(str(b.address,45))
+      if(!address)fail('请输入单个有效的 IPv4 或 IPv6 地址')
+      return geo.resolve(address)
+    }
+    if(op==='auditQuery'||op==='auditExport'){
+      const page=trail.query(actor,b)
+      if(op==='auditExport'){
+        for(const row of page.rows){
+          row.address=row.address.includes(':')?row.address.split(':').slice(0,2).join(':')+':…':row.address.replace(/\.\d+$/,'.*')
+          row.actor=Array.from(row.actor).slice(0,1).join('')+'***'
+        }
+        transaction(()=>trail.record({user:actor,operation:op,count:page.rows.length,location}))
+      }
+      return page
+    }
+    if(op==='auditVerify'){
+      if(actor.id!==1)fail('仅超级管理员可校验',403)
+      limit('audit-verify',3)
+      return trail.verify()
+    }
+    if(op==='auditNotice')return {notice:trail.latest(actor)}
+    if(op==='auditSeen'){
+      run('UPDATE admin_security SET seen=max(seen,?) WHERE admin=?',num(b.id,1,one('SELECT seq FROM audit_head').seq),actor.id)
       return {}
     }
-    if(!user) fail('请重新登录',401,'LOGIN')
+    if(['backupStatus','backupRun','backupSave'].includes(op)){
+      if(!one('SELECT 1 FROM admins WHERE id=1 AND name=?',user.name))fail('仅超级管理员可管理备份',403)
+      if(op!=='backupStatus')limit('backup:'+user.name,10)
+      return backup.handle(op,b,user.name,location)
+    }
     if(op==='logout') {
+      transaction(()=>trail.record({user:actor,location,operation:op}))
       sessions.delete(sid)
       res.setHeader('Set-Cookie','kd=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+(origin||process.env.SECURE_COOKIE==='1'?'; Secure':''))
       return {}
     }
     if(op==='account') {
-      limit('admin-change:'+addr,10)
+      limit('admin-change:'+location.address,10)
       const name=str(b.name,32), old=one('SELECT * FROM admins WHERE name=?',user.name)
       if(!old)fail('请重新登录',401,'LOGIN')
       if(b.action!=='add'&&(b.action!=='password'||name!==old.name))fail('无权操作',403)
@@ -509,19 +594,24 @@ export function createDesk(path=':memory:', now=Date.now) {
       const pw=await passwordHash(password(b.password))
       if(sessions.get(sid)!==user||user.until<=now()) fail('请重新登录',401,'LOGIN')
       if(b.action==='add') {
-        transaction(()=>addAdmin(old,name,pw,b))
+        transaction(()=>{
+          addAdmin(old,name,pw,b)
+          trail.record({user:actor,operation:'account.add',target:trail.account(name).id,location})
+        })
       } else {
         transaction(()=>{
           if(!run('UPDATE admins SET password=? WHERE id=? AND password=?',pw,old.id,old.password).changes)
             fail('账号已改变，请刷新',409)
           log(null,name,'修改密码')
+          trail.record({user:actor,operation:'account.password',target:actor.id,location})
         })
+        delete user.pending
         for(const [id,s] of sessions)if(s.name===name&&id!==sid)sessions.delete(id)
       }
       return {}
     }
     if(op==='resetAgent'){
-      limit('admin-change:'+addr,10)
+      limit('admin-change:'+location.address,10)
       const owner=required(one('SELECT password FROM admins WHERE name=? AND id=1',user.name))
       const target=required(one('SELECT * FROM admins WHERE id=?',num(b.id,2)))
       if(!equal(await passwordHash(password(b.current),owner.password.split(':')[0]),owner.password))fail('当前密码错误',403)
@@ -530,6 +620,7 @@ export function createDesk(path=':memory:', now=Date.now) {
       transaction(()=>{
         if(!run('UPDATE admins SET password=? WHERE id=? AND password=?',pw,target.id,target.password).changes)fail('账号已改变，请刷新')
         log(null,user.name,'重置管理员密码 '+target.name)
+        trail.event(actor,op,b,location)
       })
       for(const [k,v] of sessions)if(v.name===target.name)sessions.delete(k)
       return {}
@@ -543,19 +634,23 @@ export function createDesk(path=':memory:', now=Date.now) {
         run('UPDATE wallets SET disabledBy=1 WHERE disabledBy=?',a.id)
         run('DELETE FROM admins WHERE id=?',a.id)
         log(null,user.name,'移除管理员 '+a.name)
+        trail.event(actor,op,b,location)
       })
       for(const [k,s] of sessions) if(s.name===a.name) sessions.delete(k)
       return {}
     }
     return transaction(()=>{
-      const account=required(one('SELECT id,name FROM admins WHERE name=?',user.name))
-      const allowed=accessFor(account.id)
-      return admin(op,b,{...account,role:account.id===1?'owner':'agent',allowed,restricted:allowed.length>0})
+      const allowed=accessFor(actor.id)
+      const previous=op==='card'?trail.cardState(b.id):null
+      const result=admin(op,b,{id:actor.id,name:actor.name,identity:actor.identity,role:actor.id===1?'owner':'agent',allowed,restricted:allowed.length>0})
+      if(op==='state')result.securityNotice=trail.latest(actor)
+      else if(!['logQuery','lookup','checkImport','trialList','trialRecords','usageQuery','pagePreview'].includes(op))trail.event(actor,op,b,location,result,'ok',previous)
+      return result
     })
   }
-  const server=httpServer({route,protocol,one,run,log,required,transaction,sessions,limit,now,origin,proxy})
-  server.on('close',()=>{clearInterval(cleanup);store.close()})
-  return {server,setupKey,signingPin:protocol.pin}
+  const server=httpServer({route,protocol,one,run,log,required,transaction,sessions,limit,now,origin,proxy,geo,trail,downloads})
+  server.on('close',()=>{clearInterval(cleanup);backup.close()})
+  return {server,setupKey,signingPin:protocol.pin,startJobs:backup.schedule}
 }
 
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
@@ -565,7 +660,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
   const host=process.env.HOST||'127.0.0.1',port=num(Number(process.env.PORT||8787),1,65535)
   if(!['127.0.0.1','::1','localhost'].includes(host)&&!process.env.PUBLIC_ORIGIN&&process.env.LOCAL_CONTAINER!=='1')
     throw Error('对外监听需要配置 HTTPS 代理')
-  const {server,setupKey}=createDesk(resolve(dir,'keydesk.db'))
+  const {server,setupKey}=createDesk(resolve(dir,'keydesk.db'),Date.now,{remoteDir:process.env.BACKUP_REMOTE_DIR,geoFile:process.env.GEO_IP_FILE})
   process.once('SIGTERM',()=>server.close())
   process.once('SIGINT',()=>server.close())
   server.listen(port,host,()=>{

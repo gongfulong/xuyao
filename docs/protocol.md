@@ -38,7 +38,7 @@ try {
 |---|---|---|
 |version|app|version、minimum、url、notice|
 |activate|app、key、device、version，可选 instance|token、expires、serverTime、heartbeat、remaining、release|
-|trial|app、device、version|expires、serverTime、release|
+|trial|app、device、version，口令模式另传 trialCode 或 claim|expires、serverTime、release，口令模式另含 claim、heartbeat|
 |register|app、name、password、未激活的 key、device、version|注册后返回激活结果|
 |login|app、name、password、device、version|使用已注册的客户端账号返回激活结果|
 |heartbeat|app、token、device、version|与激活响应相同|
@@ -60,11 +60,26 @@ try {
 - 激活后按 `heartbeat` 指定的秒数定时心跳。用户退出时调用 logout。示例仅演示调用，正式客户端要自行实现定时器、错误处理和授权状态控制。网络失败时应暂停受限功能，并提示重试。避免把原始卡密和会话令牌写入日志。
 - 同一卡密同一设备用相同 instance 再次激活将替换旧会话。默认 instance 为 default，多开时各进程在激活时传入不同的非空字符串。退出或超时只结束会话，仍占用设备绑定名额。冻结期间继续计时，已过期卡从续期时重新计时。冻结、删除、拉黑、解绑或发布新版本会让相关会话失效。
 - 版本号采用三段或四段数字，缺失的构建号按 0 处理。未发布时版本信息为空。最低版本 0.0.0 表示不限制。“客户端版本”可设置更新地址，要求 HTTPS。“客户端分发”可直接上传文件或文件夹打包为 ZIP 并托管在当前服务内，单包最多 5000 个文件且打包后不超过 64 MB。分发链接持有者均可下载，撤回后链接失效。客户端负责下载、校验和安装。
+- 自定义下载页面供浏览器使用，显示的版本与公告独立维护。发布、更新或撤回页面不会改写 v2 返回的版本信息、下载地址或授权会话。请勿把 HTML 页面地址当成 ZIP 文件地址。
 - 已验签的业务请求失败时读取 `code` 和 `message`。INVALID_KEY 表示卡密无效，DEVICE_LIMIT 表示已达到设备上限，FROZEN 表示冻结，EXPIRED 表示到期，SESSION_EXPIRED 表示会话失效，DISABLED 表示软件暂停，BLOCKED 表示设备被禁用，UPDATE_REQUIRED 表示需要升级，RATE_LIMIT 表示请求过频。
+
+## 试用与状态复核
+
+同一软件只能选择关闭、按设备试用或口令试用。继续使用签名接口 `POST /api/v2/trial`，每次请求重新签名。原有按设备试用仍调用 `trial()`，不改变原有间隔规则。请先升级服务端再开启口令模式。
+
+| 操作 | Node.js | Python |
+| --- | --- | --- |
+| 首次领取 | `const r = await client.trial(code)` | `r = client.trial(code)` |
+| 复核有效期 | `await client.trialStatus(r.claim)` | `client.trial_status(r["claim"])` |
+
+- 首次领取在签名业务数据中提供区分大小写的 `trialCode`。有效领取窗口内，同一口令、设备及密钥重复请求未结束的试用返回原领取编号与到期时间。共用口令仍受总次数、单设备次数及到期后等待时间限制。
+- 后续只传整数领取编号 `claim`，保留原应用、设备及签名密钥。按返回的 `heartbeat` 秒数复核，到期时立即停止并重新验证。状态复核不会消耗新名额，不使用许可证会话或 logout。未收到匹配的签名成功响应时停止使用。
+- 停用、删除或领取截止后不能再用口令领取。已领取的试用仍能用编号复核，除非主动终止、到期或软件策略拒绝。切换试用模式不会冻结计时。禁止记录或公开试用口令。
+- `TRIAL_DISABLED` 表示模式未开放，`TRIAL_REQUIRED` 表示需提供口令，`TRIAL_INVALID` 表示无法领取或凭据不匹配，`TRIAL_EXPIRED` 表示已到期或已终止。
 
 ## 策略说明
 
 - 用户模式默认关闭。允许用户模式登录并允许注册后，可用未激活的卡密注册，每张卡绑定一个客户端账号。注册后改用 login，原卡密不能再次直接激活。客户端用户与后台账号分开存储，密码均为 12 至 128 个字符。
 - 点数模式从首次激活起按经过时间计算，在激活或心跳时结算，离线期间也计时。每次成功登录再扣设定的登录点数，间隔为零则关闭计时扣点。余额点数不足返回 NO_POINTS。试用独立按设备计时，不消耗卡密。
 - 可在策略配置控制换机等待时间、次数、换机扣时及严格版本检查。选择自动换机时淘汰最久没有活动的绑定。卡种上的指定策略优先于软件默认策略。
-- 黑名单支持设备、直连 IP 和地区代码。地区功能需要设置 `TRUST_LOCAL_REGION=1` 并由可信本机反向代理覆盖请求头 `X-Region`。没有可信地区来源时保持关闭。白名单模式会拒绝缺失地区的请求。
+- 黑名单支持设备、规范化 IPv4 或 IPv6 和完整地区代码。服务端只使用直连地址或已配置代理覆盖的 X-Real-IP。地区优先取已显式启用的可信代理代码，再查本地离线库。客户端不提交地区信息。地区白名单拒绝未知地区及内网请求，地区黑名单只拦截命中项。请参阅[离线地区识别](../deploy/README.md#离线地区识别)。

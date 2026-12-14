@@ -6,6 +6,9 @@ __pycache__/
 .env
 *.pem
 backups/
+*.xyb
+*.xyu
+*.xyb.part
 *.log
 .env.*
 *.key

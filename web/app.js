@@ -76,7 +76,7 @@ async function load(id=s?.app??Number(localStorage.app)){
   const state=await api('state',{app:id})
   if(req!==serial)return
   if(!s&&history.state?.userId===state.user.id&&typeof history.state.page==='string')page=history.state.page
-  if(s&&s.user.id!==state.user.id)page='home'
+  if((s&&s.user.id!==state.user.id)||(id&&id!==state.app))page='home'
   if(s?.app!==state.app||s?.user.id!==state.user.id){licenses.reset();sales.reset();desk.reset()}
   s=state
   a=s.apps.find(x=>x.id===s.app)
@@ -100,6 +100,8 @@ function accountBar(){
       <div id="account-panel" class="header-panel" hidden>
         <div class="account-balance">${icon('wallet')}余额：${owner()?'不限':desk.units(s.wallet.balance)}</div>
         ${btn('password','修改密码','plain','lock')}
+        ${btn('security:settings','账号安全','plain','key')}
+        ${owner()?btn('backup:open','备份与恢复','plain','server'):''}
         ${btn('logout','退出登录','plain','exit')}
       </div>
     </div></div>`
@@ -152,6 +154,8 @@ function render(){
   </aside>
   <main><header><div>${btn('menu','','plain mobile','menu')}<button type="button" class="plain fold" data-act="fold" aria-label="折叠或展开侧栏">${icon('fold')}</button></div>
   ${accountBar()}</header>
+  <div id="security-notice" role="status">${securityUI.notice(s.securityNotice)}</div>
+  ${owner()&&s.backupAlert?backupUI.alertButton(s.backupAlert):''}
   <article data-page="${page}" class="${page==='card'&&a?'license-page':''}"><div class="row head"><h1>${labels[page]}</h1><div class="actions">${headerAction()}</div></div>
   ${!owner()?sales.content():!a&&!['app','user','home'].includes(page)?guide():content()}</article></main>`
   document.querySelectorAll('.header-menu').forEach(bindHeaderMenu)
@@ -230,7 +234,7 @@ function accessFields(allowed){
     ${hint('管理员只能按已有类型发卡，查看和登记自己发出的卡密。仅选一款软件时自动隐藏切换入口。')}</fieldset>`
 }
 function content(){
-  if(page==='key'&&!plans.length)return guide()
+  if(page==='key'&&!plans.length)return trialUI.entry()+guide()
   if(desk.pages[page])return desk.pages[page]()
   switch(page){
     case 'app':return a?panel('全部软件',table('软件名称|应用 ID|授权状态|操作',s.apps.map(x=>[esc(x.name),codeBox(x.code),x.enabled?badge('已启用','green'):badge('已暂停','orange'),x.id===a.id?link('go:policy','当前软件 · 配置'):link('switch:'+x.id,'切换软件')]))):guide()
@@ -240,6 +244,7 @@ function content(){
       '<h4>2. 服务端验签公钥（Ed25519）</h4>'+codeBox(s.signingPin)+
       hint('请通过可信渠道将此公钥固定在客户端。每个安装实例独立生成并保存设备私钥。切勿分发服务端私钥。')+
       '<h4>3. 授权接口</h4>'+codeBox(location.origin+'/api/v2/')+
+      hint('按设备试用调用 trial()。口令试用调用 trial(口令)，随后用返回的 claim 定期调用 trialStatus（Python 为 trial_status）。拒绝或超时后停止试用。')+
       hint('正式部署使用 HTTPS。参照 clients/keydesk.mjs 或 clients/keydesk.py 调用 activate，按 heartbeat 返回的间隔发送心跳，退出时调用 logout。验签失败或心跳超时须停止授权。旧版 v1 已停用。'))
   }
 }
@@ -269,15 +274,22 @@ function reveal(keys,voucher=false){
   }
 }
 function closeModal(){
-  if(modal.dataset.keys&&!confirm('确认已保存卡密？关闭后无法再次查看。'))return
+  if(modal.dataset.recovery){
+    if(!confirm('已离线保存恢复信息？关闭后将无法再次查看。'))return
+    delete modal.dataset.recovery
+    location.reload()
+    return
+  }
+  if(modal.dataset.keys&&!confirm(modal.dataset.keys==='trial'?'已保存本次口令？再次查看需要导出权限。':'确认已保存卡密？关闭后无法再次查看。'))return
   dateRange.close()
+  usageUI.clear()
   delete modal.dataset.keys
   licenseIO.clear()
   modal.close()
   modal.replaceChildren()
 }
 modal.oncancel=e=>{e.preventDefault();closeModal()}
-window.onbeforeunload=e=>{if(modal.dataset.keys){e.preventDefault();e.returnValue=true}}
+window.onbeforeunload=e=>{if(modal.dataset.keys||modal.dataset.recovery){e.preventDefault();e.returnValue=true}}
 async function act(button){
   const [op,arg]=button.dataset.act.split(':'),id=Number(arg)
   switch(op){
@@ -285,6 +297,11 @@ async function act(button){
     case 'menu':return $('aside').classList.toggle('open')
     case 'fold':return document.body.classList.toggle('folded')
     case 'desk':return desk.action(arg,button)
+    case 'downloads':return downloadUI.action(arg)
+    case 'usage':return usageUI.action(arg)
+    case 'trials':return trialUI.action(arg)
+    case 'backup':closeHeaderMenu();return backupUI.action(arg)
+    case 'security':closeHeaderMenu();return securityUI.action(arg)
     case 'go':desk.reset();if(page==='card')licenses.reset();if(!owner()&&page!==arg)sales.reset();page=arg;render();window.scrollTo(0,0);return
     case 'sales':return sales.action(arg)
     case 'io':return licenseIO.action(arg)
@@ -307,7 +324,7 @@ async function act(button){
     case 'editCard':return licenses.operate('edit',[cards.find(c=>c.id===id)],true)
     case 'banKey':case 'unban':case 'unbind':case 'freeze':case 'thaw':case 'delete':
       return licenses.operate(op==='banKey'?'ban':op,[cards.find(c=>c.id===id)],true)
-    case 'block':case 'ban':return show('创建黑名单',form('block',(arg?input('digest','',arg,'hidden'):select('kind','规则类型','<option value="device">设备码</option><option value="ip">IP</option><option value="region">地理位置</option>')+input('device','拦截规则'))+dateRange.expiry('到期时间（北京时间，留空永久）')+input('note','备注（选填）','','text','maxlength="100"'),'确认添加'))
+    case 'block':case 'ban':return show('创建黑名单',form('block',(arg?input('digest','',arg,'hidden'):select('kind','规则类型','<option value="device">设备码</option><option value="ip">IP</option><option value="region">地理位置</option>')+input('device','拦截规则')+hint('地区使用代码（如 CN），IP 使用完整的 IPv4 或 IPv6 地址。'))+dateRange.expiry('到期时间（北京时间，留空永久）')+input('note','备注（选填）','','text','maxlength="100"'),'确认添加'))
     case 'access':{
       const target=s.admins.find(x=>x.id===id)
       if(!target)throw Error('管理员列表已变化，请刷新')
@@ -341,6 +358,12 @@ document.addEventListener('submit',async e=>{
   submit.disabled=true
   try{
     let op=f.dataset.op
+    if(op.startsWith('mfa')||op==='auditQuery')return await securityUI.submit(f)
+    if(op==='pageSave')return await downloadUI.action('pageSave')
+    if(op==='usageQuery')return await usageUI.submit(f)
+    if(op==='geoLookup')return await desk.geoLookup(f)
+    if(op==='trialCreate')return await trialUI.create(f)
+    if(op==='backupSave')return await backupUI.save(f)
     if(op==='filter')return await licenses.search(f)
     if(op==='importWizard')return await licenseIO.check(f)
     if(op==='batch')return await licenses.commit(f)
@@ -357,6 +380,12 @@ document.addEventListener('submit',async e=>{
     if('price' in b)b.price=Math.round(Number(b.price)*1e8)/1e6
     if(op==='publish'&&!confirm('发布后所有客户端需要重新激活，确认继续？'))return
     const result=await api(op,b)
+    if(op==='login'&&result.needsCode){
+      if(!f.elements.code)submit.insertAdjacentHTML('beforebegin',securityUI.codeField())
+      f.elements.code.focus()
+      return
+    }
+    if(op==='login'&&result.enroll)return securityUI.enroll()
     closeModal()
     if(op==='login')localStorage.kdName=b.remember?b.name:''
     if(op==='vouchers')reveal(result.keys,true)
@@ -369,6 +398,7 @@ document.addEventListener('submit',async e=>{
 async function init(){
   const info=await api('info')
   if(!info.logged)auth(info.setup)
+  else if(info.enroll)securityUI.enroll()
   else await load(history.state?.app)
 }
 init().catch(err=>toast(err.message))

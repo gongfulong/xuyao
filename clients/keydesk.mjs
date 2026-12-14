@@ -58,7 +58,17 @@ export class KeyDesk {
     return result
   }
   release(){return this.#post('version')}
-  trial(){return this.#post('trial')}
+  async trial(trialCode){
+    const result=await this.#post('trial',{trialCode})
+    if(trialCode!==undefined&&(!Number.isSafeInteger(result.claim)||result.claim<1))throw Error('服务未返回试用领取编号')
+    return result
+  }
+  async trialStatus(claim){
+    if(!Number.isSafeInteger(claim)||claim<1)throw Error('领取编号无效')
+    const result=await this.#post('trial',{claim})
+    if(result.claim!==claim)throw Error('试用领取编号不匹配')
+    return result
+  }
   async #login(op,data){
     this.#token=null
     const result=await this.#post(op,data)
